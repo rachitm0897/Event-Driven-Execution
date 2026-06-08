@@ -9,6 +9,8 @@ def rsi(closes: list[float], period: int) -> float | None:
     average_gain = sum(max(change, 0.0) for change in changes) / period
     average_loss = sum(max(-change, 0.0) for change in changes) / period
 
+    if average_gain == 0 and average_loss == 0:
+        return 50.0
     if average_loss == 0:
         return 100.0
     relative_strength = average_gain / average_loss

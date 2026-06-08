@@ -25,7 +25,8 @@ main {
 
 header,
 .toolbar,
-.chart-heading {
+.chart-heading,
+.panel-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -98,6 +99,23 @@ select {
   text-transform: none;
 }
 
+select:disabled,
+input:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
+input {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid #334155;
+  border-radius: 8px;
+  color: #f8fafc;
+  background: #0f172a;
+  font: inherit;
+  font-size: 14px;
+}
+
 .prices {
   display: flex;
   gap: 12px;
@@ -125,6 +143,7 @@ select {
 }
 
 .chart-panel {
+  margin-top: 18px;
   overflow: hidden;
   border: 1px solid #1f2937;
   border-radius: 12px;
@@ -174,6 +193,182 @@ select {
   background: #450a0a;
 }
 
+.workspace-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(300px, 1fr);
+  gap: 18px;
+}
+
+.panel {
+  border: 1px solid #1f2937;
+  border-radius: 12px;
+  background: #111827;
+}
+
+.panel-heading {
+  padding: 16px 18px;
+  border-bottom: 1px solid #1f2937;
+}
+
+.panel-heading h2 {
+  margin: 2px 0 0;
+  font-size: 18px;
+}
+
+.panel-heading > span {
+  color: #64748b;
+  font-size: 12px;
+}
+
+.panel-heading > span.running,
+.panel-heading > span.ready {
+  color: #22c55e;
+}
+
+.panel-heading > span.stopped,
+.panel-heading > span.waiting {
+  color: #94a3b8;
+}
+
+.panel-kicker {
+  margin: 0;
+  color: #38bdf8;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.strategy-form {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  padding: 18px;
+}
+
+.strategy-form select {
+  width: 100%;
+  min-width: 0;
+}
+
+button {
+  margin: 0 18px;
+  padding: 11px 18px;
+  border: 0;
+  border-radius: 8px;
+  color: white;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.start-button {
+  background: #0284c7;
+}
+
+.stop-button {
+  background: #b91c1c;
+}
+
+.form-note {
+  margin: 12px 18px 18px;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.indicator-values {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  padding: 18px;
+}
+
+.indicator-value {
+  padding: 14px;
+  border: 1px solid #253044;
+  border-radius: 8px;
+  background: #0f172a;
+}
+
+.indicator-value span {
+  display: block;
+  margin-bottom: 5px;
+  color: #64748b;
+  font-size: 11px;
+  text-transform: uppercase;
+}
+
+.indicator-value strong {
+  font-size: 22px;
+  font-variant-numeric: tabular-nums;
+}
+
+.empty-state {
+  margin: 0;
+  color: #64748b;
+  font-size: 13px;
+}
+
+.signal-panel {
+  margin-top: 18px;
+}
+
+.signal-list {
+  max-height: 420px;
+  overflow: auto;
+}
+
+.signal-row {
+  display: grid;
+  grid-template-columns: 58px minmax(220px, 1fr) minmax(260px, 1fr);
+  align-items: center;
+  gap: 14px;
+  padding: 14px 18px;
+  border-bottom: 1px solid #1f2937;
+}
+
+.signal-row:last-child {
+  border-bottom: 0;
+}
+
+.side {
+  padding: 5px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 800;
+  text-align: center;
+}
+
+.side.buy {
+  color: #bbf7d0;
+  background: #14532d;
+}
+
+.side.sell {
+  color: #fecaca;
+  background: #7f1d1d;
+}
+
+.signal-row p {
+  margin: 4px 0 0;
+  color: #94a3b8;
+  font-size: 12px;
+}
+
+.signal-meta {
+  display: grid;
+  justify-items: end;
+  gap: 4px;
+  color: #64748b;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
 @media (max-width: 760px) {
   main {
     width: min(100% - 24px, 1400px);
@@ -198,5 +393,19 @@ select {
 
   .price-card {
     min-width: 0;
+  }
+
+  .workspace-grid,
+  .strategy-form {
+    grid-template-columns: 1fr;
+  }
+
+  .signal-row {
+    grid-template-columns: 58px 1fr;
+  }
+
+  .signal-meta {
+    grid-column: 2;
+    justify-items: start;
   }
 }

@@ -1,7 +1,6 @@
 import asyncio
 import json
 import logging
-from datetime import datetime, timezone
 
 import asyncpg
 import redis.asyncio as redis
@@ -23,16 +22,54 @@ HISTORY_LIMIT = 250
 
 
 class RollingHistory:
-    def __init__(self, redis_client: redis.Redis) -> None:
+    def __init__(self, redis_client: redis.Redis, pool: asyncpg.Pool) -> None:
         self.redis = redis_client
+        self.pool = pool
         self._candles: dict[str, list[dict]] = {}
+
+    async def load_database_history(
+        self,
+        symbol: str,
+        timeframe: str,
+    ) -> list[dict]:
+        rows = await self.pool.fetch(
+            """
+            SELECT
+                symbol.symbol, candle.timeframe, candle.open, candle.high,
+                candle.low, candle.close, candle.volume, candle.bid,
+                candle.ask, candle.last_price, candle.candle_start_time,
+                candle.event_time, candle.is_final
+            FROM candles candle
+            JOIN symbols symbol ON symbol.id = candle.symbol_id
+            WHERE symbol.symbol = $1 AND candle.timeframe = $2
+            ORDER BY candle.candle_start_time DESC
+            LIMIT $3
+            """,
+            symbol,
+            timeframe,
+            HISTORY_LIMIT,
+        )
+        history = []
+        for row in reversed(rows):
+            item = dict(row)
+            item["candle_start_time"] = item["candle_start_time"].isoformat()
+            item["event_time"] = item["event_time"].isoformat()
+            history.append(item)
+        return history
 
     async def add(self, candle: CandleEvent) -> list[dict]:
         key = f"{candle.symbol}:{candle.timeframe}"
         history = self._candles.get(key)
         if history is None:
             raw = await self.redis.get(f"strategy:history:{key}")
-            history = json.loads(raw) if raw else []
+            history = (
+                json.loads(raw)
+                if raw
+                else await self.load_database_history(
+                    candle.symbol,
+                    candle.timeframe,
+                )
+            )
 
         payload = candle.model_dump(mode="json")
         start = payload["candle_start_time"]
@@ -116,7 +153,7 @@ async def save_signal(
                 instance["strategy_name"],
                 side,
                 reason,
-                json.dumps(snapshot),
+                snapshot,
                 candle.candle_start_time,
             )
             if row is None:
@@ -144,7 +181,7 @@ async def save_signal(
                 )
                 """,
                 candle.symbol,
-                json.dumps(signal.model_dump(mode="json")),
+                signal.model_dump(mode="json"),
                 row["created_at"],
             )
             return signal
@@ -228,7 +265,7 @@ async def run() -> None:
     await ensure_phase_two_schema(pool)
     redis_client = redis.from_url(settings.redis_url, decode_responses=True)
     producer = await create_producer()
-    history_store = RollingHistory(redis_client)
+    history_store = RollingHistory(redis_client, pool)
     stop_event = asyncio.Event()
 
     async def handle_candle(payload: dict) -> None:

@@ -5,6 +5,15 @@ import CandlestickChart from "./CandlestickChart";
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:8000";
 const WS_URL = import.meta.env.VITE_WS_URL || "ws://localhost:8000/ws";
 
+const PARAMETER_LABELS = {
+  rsi_period: "RSI Period",
+  buy_threshold: "Buy Threshold",
+  sell_threshold: "Sell Threshold",
+  fast_period: "Fast Period",
+  slow_period: "Slow Period",
+  cooldown_seconds: "Cooldown (seconds)",
+};
+
 function mergeCandle(existing, incoming) {
   const index = existing.findIndex(
     (candle) =>
@@ -28,26 +37,130 @@ function PriceCard({ label, value }) {
   );
 }
 
+function IndicatorPanel({ indicators, runningInstance }) {
+  const values = Object.entries(indicators?.values || {});
+  return (
+    <section className="panel indicator-panel">
+      <div className="panel-heading">
+        <div>
+          <p className="panel-kicker">Live Calculation</p>
+          <h2>Latest Indicators</h2>
+        </div>
+        <span className={indicators?.ready ? "ready" : "waiting"}>
+          {runningInstance
+            ? indicators?.ready
+              ? "Ready"
+              : "Building history"
+            : "Strategy stopped"}
+        </span>
+      </div>
+      <div className="indicator-values">
+        {values.length === 0 ? (
+          <p className="empty-state">No indicator values yet.</p>
+        ) : (
+          values.map(([name, value]) => (
+            <div className="indicator-value" key={name}>
+              <span>{name.replaceAll("_", " ")}</span>
+              <strong>{Number(value).toFixed(2)}</strong>
+            </div>
+          ))
+        )}
+      </div>
+    </section>
+  );
+}
+
+function SignalLog({ signals }) {
+  return (
+    <section className="panel signal-panel">
+      <div className="panel-heading">
+        <div>
+          <p className="panel-kicker">PostgreSQL + WebSocket</p>
+          <h2>Signal Log</h2>
+        </div>
+        <span>{signals.length} signals</span>
+      </div>
+      <div className="signal-list">
+        {signals.length === 0 ? (
+          <p className="empty-state">Crossing signals will appear here.</p>
+        ) : (
+          signals.map((signal) => (
+            <article className="signal-row" key={signal.signal_id}>
+              <span className={`side ${signal.side.toLowerCase()}`}>
+                {signal.side}
+              </span>
+              <div>
+                <strong>
+                  {signal.symbol} - {signal.strategy_name}
+                </strong>
+                <p>{signal.reason}</p>
+              </div>
+              <div className="signal-meta">
+                <span>
+                  {Object.entries(signal.indicator_snapshot)
+                    .map(([name, value]) => `${name}: ${Number(value).toFixed(2)}`)
+                    .join(" | ")}
+                </span>
+                <time>{new Date(signal.created_at).toLocaleTimeString()}</time>
+              </div>
+            </article>
+          ))
+        )}
+      </div>
+    </section>
+  );
+}
+
 export default function App() {
   const [symbols, setSymbols] = useState([]);
+  const [strategies, setStrategies] = useState([]);
   const [selectedSymbol, setSelectedSymbol] = useState("");
+  const [selectedStrategy, setSelectedStrategy] = useState("");
+  const [timeframe, setTimeframe] = useState("1m");
+  const [quantity, setQuantity] = useState(1);
+  const [parameters, setParameters] = useState({});
+  const [runningInstance, setRunningInstance] = useState(null);
+  const [indicators, setIndicators] = useState(null);
+  const [signals, setSignals] = useState([]);
   const [candles, setCandles] = useState([]);
   const [latest, setLatest] = useState(null);
   const [connectionStatus, setConnectionStatus] = useState("connecting");
   const [error, setError] = useState("");
+  const [controlBusy, setControlBusy] = useState(false);
   const selectedSymbolRef = useRef("");
 
   useEffect(() => {
-    fetch(`${API_URL}/api/symbols`)
-      .then((response) => {
-        if (!response.ok) throw new Error("Could not load symbols");
-        return response.json();
+    Promise.all([
+      fetch(`${API_URL}/api/symbols`).then((response) => response.json()),
+      fetch(`${API_URL}/api/strategies`).then((response) => response.json()),
+      fetch(`${API_URL}/api/strategy-instances`).then((response) =>
+        response.json(),
+      ),
+      fetch(`${API_URL}/api/signals?limit=100`).then((response) =>
+        response.json(),
+      ),
+    ])
+      .then(([symbolData, strategyData, instanceData, signalData]) => {
+        setSymbols(symbolData);
+        setStrategies(strategyData);
+        setSignals(signalData);
+        const active = instanceData.find((item) => item.status === "RUNNING");
+        if (active) {
+          setRunningInstance(active);
+          setSelectedSymbol(active.symbol);
+          setSelectedStrategy(active.strategy_key);
+          setTimeframe(active.timeframe);
+          setQuantity(active.quantity);
+          setParameters(active.parameters);
+        } else {
+          if (symbolData.length > 0) setSelectedSymbol(symbolData[0].symbol);
+          if (strategyData.length > 0) {
+            setSelectedStrategy(strategyData[0].key);
+            setParameters(strategyData[0].default_parameters);
+          }
+        }
       })
-      .then((data) => {
-        setSymbols(data);
-        if (data.length > 0) setSelectedSymbol(data[0].symbol);
-      })
-      .catch((requestError) => setError(requestError.message));
+      .catch(() => setError("Could not load application data"));
   }, []);
 
   useEffect(() => {
@@ -79,6 +192,28 @@ export default function App() {
   }, [selectedSymbol]);
 
   useEffect(() => {
+    if (!runningInstance) {
+      setIndicators(null);
+      return undefined;
+    }
+
+    let stopped = false;
+    async function refreshIndicators() {
+      const response = await fetch(
+        `${API_URL}/api/strategy-instances/${runningInstance.id}/indicators`,
+      );
+      if (response.ok && !stopped) setIndicators(await response.json());
+    }
+
+    refreshIndicators();
+    const timer = window.setInterval(refreshIndicators, 1500);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+    };
+  }, [runningInstance]);
+
+  useEffect(() => {
     let socket;
     let reconnectTimer;
     let stopped = false;
@@ -96,6 +231,18 @@ export default function App() {
           setLatest(message.data);
           setCandles((current) => mergeCandle(current, message.data));
         }
+        if (message.type === "signal") {
+          setSignals((current) => {
+            if (
+              current.some(
+                (signal) => signal.signal_id === message.data.signal_id,
+              )
+            ) {
+              return current;
+            }
+            return [message.data, ...current].slice(0, 100);
+          });
+        }
       };
       socket.onerror = () => socket.close();
       socket.onclose = () => {
@@ -112,12 +259,63 @@ export default function App() {
     };
   }, []);
 
+  function changeStrategy(strategyKey) {
+    const strategy = strategies.find((item) => item.key === strategyKey);
+    setSelectedStrategy(strategyKey);
+    setParameters(strategy?.default_parameters || {});
+  }
+
+  async function startStrategy() {
+    setControlBusy(true);
+    setError("");
+    try {
+      const response = await fetch(`${API_URL}/api/strategy-instances`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          symbol: selectedSymbol,
+          strategy_key: selectedStrategy,
+          timeframe,
+          quantity: Number(quantity),
+          parameters,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || "Could not start strategy");
+      setRunningInstance(data);
+      setIndicators(null);
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setControlBusy(false);
+    }
+  }
+
+  async function stopStrategy() {
+    if (!runningInstance) return;
+    setControlBusy(true);
+    setError("");
+    try {
+      const response = await fetch(
+        `${API_URL}/api/strategy-instances/${runningInstance.id}`,
+        { method: "DELETE" },
+      );
+      if (!response.ok) throw new Error("Could not stop strategy");
+      setRunningInstance(null);
+      setIndicators(null);
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setControlBusy(false);
+    }
+  }
+
   return (
     <main>
       <header>
         <div>
-          <p className="eyebrow">Phase 1</p>
-          <h1>Live Market Candles</h1>
+          <p className="eyebrow">Phase 2</p>
+          <h1>Live Strategy Signals</h1>
         </div>
         <div className={`status ${connectionStatus}`}>
           <span />
@@ -130,6 +328,7 @@ export default function App() {
           Symbol
           <select
             value={selectedSymbol}
+            disabled={Boolean(runningInstance)}
             onChange={(event) => setSelectedSymbol(event.target.value)}
           >
             {symbols.map((item) => (
@@ -148,6 +347,102 @@ export default function App() {
 
       {error && <div className="error">{error}</div>}
 
+      <section className="workspace-grid">
+        <section className="panel strategy-panel">
+          <div className="panel-heading">
+            <div>
+              <p className="panel-kicker">Configuration</p>
+              <h2>Strategy</h2>
+            </div>
+            <span className={runningInstance ? "running" : "stopped"}>
+              {runningInstance ? "Running" : "Stopped"}
+            </span>
+          </div>
+
+          <div className="strategy-form">
+            <label>
+              Strategy
+              <select
+                value={selectedStrategy}
+                disabled={Boolean(runningInstance)}
+                onChange={(event) => changeStrategy(event.target.value)}
+              >
+                {strategies.map((strategy) => (
+                  <option key={strategy.key} value={strategy.key}>
+                    {strategy.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Timeframe
+              <select
+                value={timeframe}
+                disabled={Boolean(runningInstance)}
+                onChange={(event) => setTimeframe(event.target.value)}
+              >
+                <option value="1m">1 minute</option>
+              </select>
+            </label>
+            <label>
+              Quantity
+              <input
+                type="number"
+                min="1"
+                value={quantity}
+                disabled={Boolean(runningInstance)}
+                onChange={(event) => setQuantity(event.target.value)}
+              />
+            </label>
+            {Object.entries(parameters).map(([name, value]) => (
+              <label key={name}>
+                {PARAMETER_LABELS[name] || name}
+                <input
+                  type="number"
+                  value={value}
+                  min={name.includes("threshold") ? "0" : "0"}
+                  max={name.includes("threshold") ? "100" : undefined}
+                  disabled={Boolean(runningInstance)}
+                  onChange={(event) =>
+                    setParameters((current) => ({
+                      ...current,
+                      [name]: Number(event.target.value),
+                    }))
+                  }
+                />
+              </label>
+            ))}
+          </div>
+
+          <button
+            className={runningInstance ? "stop-button" : "start-button"}
+            type="button"
+            disabled={
+              controlBusy ||
+              !selectedSymbol ||
+              !selectedStrategy ||
+              Number(quantity) < 1
+            }
+            onClick={runningInstance ? stopStrategy : startStrategy}
+          >
+            {controlBusy
+              ? "Working..."
+              : runningInstance
+                ? "Stop Strategy"
+                : "Start Strategy"}
+          </button>
+          <p className="form-note">
+            Signals are recorded only on indicator crossings. No orders are
+            placed.
+          </p>
+        </section>
+
+        <IndicatorPanel
+          indicators={indicators}
+          runningInstance={runningInstance}
+        />
+      </section>
+
       <section className="chart-panel">
         <div className="chart-heading">
           <div>
@@ -160,6 +455,8 @@ export default function App() {
         </div>
         <CandlestickChart candles={candles} />
       </section>
+
+      <SignalLog signals={signals} />
     </main>
   );
 }

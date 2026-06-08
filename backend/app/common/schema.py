@@ -67,4 +67,6 @@ ON CONFLICT (key) DO UPDATE SET
 
 async def ensure_phase_two_schema(pool: asyncpg.Pool) -> None:
     async with pool.acquire() as connection:
-        await connection.execute(PHASE_TWO_SCHEMA)
+        async with connection.transaction():
+            await connection.execute("SELECT pg_advisory_xact_lock(20260608)")
+            await connection.execute(PHASE_TWO_SCHEMA)

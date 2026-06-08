@@ -11,9 +11,16 @@ from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.common.database import create_pool
-from app.common.kafka import consume_candles
-from app.common.models import CandleEvent, SubscriptionRequest
+from app.common.kafka import consume_candles, consume_topic
+from app.common.models import (
+    CandleEvent,
+    SignalEvent,
+    StrategyInstanceRequest,
+    SubscriptionRequest,
+)
+from app.common.schema import ensure_phase_two_schema
 from app.common.settings import settings
+from app.common.strategies import merge_and_validate_parameters
 
 logging.basicConfig(
     level=logging.INFO,
@@ -95,7 +102,7 @@ async def persist_final_candle(pool: asyncpg.Pool, candle: CandleEvent) -> None:
                 VALUES ('market.candles', 'candle.finalized', $1, $2::jsonb, $3)
                 """,
                 candle.symbol,
-                json.dumps(payload),
+                payload,
                 candle.event_time,
             )
 
@@ -103,6 +110,7 @@ async def persist_final_candle(pool: asyncpg.Pool, candle: CandleEvent) -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.pool = await create_pool()
+    await ensure_phase_two_schema(app.state.pool)
     app.state.redis = redis.from_url(settings.redis_url, decode_responses=True)
     app.state.kafka_stop = asyncio.Event()
 
@@ -112,21 +120,35 @@ async def lifespan(app: FastAPI):
             await persist_final_candle(app.state.pool, candle)
         await hub.broadcast({"type": "candle", "data": payload})
 
-    app.state.kafka_task = asyncio.create_task(
-        consume_candles(handle_candle, app.state.kafka_stop)
-    )
+    async def handle_signal(payload: dict) -> None:
+        SignalEvent.model_validate(payload)
+        await hub.broadcast({"type": "signal", "data": payload})
+
+    app.state.kafka_tasks = [
+        asyncio.create_task(consume_candles(handle_candle, app.state.kafka_stop)),
+        asyncio.create_task(
+            consume_topic(
+                "strategy.signals",
+                "backend-api-strategy-signals",
+                handle_signal,
+                app.state.kafka_stop,
+            )
+        ),
+    ]
     try:
         yield
     finally:
         app.state.kafka_stop.set()
-        app.state.kafka_task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await app.state.kafka_task
+        for task in app.state.kafka_tasks:
+            task.cancel()
+        for task in app.state.kafka_tasks:
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
         await app.state.redis.aclose()
         await app.state.pool.close()
 
 
-app = FastAPI(title="Paper Trading Live Candles", lifespan=lifespan)
+app = FastAPI(title="Paper Trading Signals", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173"],
@@ -212,6 +234,188 @@ async def deactivate_subscription(symbol: str) -> dict:
     return {"symbol": symbol.upper(), "active": False, "updated": result}
 
 
+@app.get("/api/strategies")
+async def list_strategies() -> list[dict]:
+    rows = await app.state.pool.fetch(
+        """
+        SELECT key, name, description, default_parameters
+        FROM strategies
+        WHERE active = TRUE
+        ORDER BY id
+        """
+    )
+    return [dict(row) for row in rows]
+
+
+@app.get("/api/strategy-instances")
+async def list_strategy_instances() -> list[dict]:
+    rows = await app.state.pool.fetch(
+        """
+        SELECT
+            instance.id, instance.user_id, symbol.symbol,
+            strategy.key AS strategy_key, strategy.name AS strategy_name,
+            instance.timeframe, instance.quantity, instance.parameters,
+            instance.status, instance.started_at, instance.stopped_at
+        FROM strategy_instances instance
+        JOIN strategies strategy ON strategy.id = instance.strategy_id
+        JOIN symbols symbol ON symbol.id = instance.symbol_id
+        WHERE instance.user_id = 1
+        ORDER BY instance.id DESC
+        LIMIT 25
+        """
+    )
+    return [dict(row) for row in rows]
+
+
+@app.post("/api/strategy-instances")
+async def start_strategy(request: StrategyInstanceRequest) -> dict:
+    symbol = request.symbol.strip().upper()
+    if request.timeframe != "1m":
+        raise HTTPException(status_code=400, detail="Only the 1m timeframe is supported")
+
+    try:
+        parameters = merge_and_validate_parameters(
+            request.strategy_key,
+            request.parameters,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    async with app.state.pool.acquire() as connection:
+        async with connection.transaction():
+            symbol_id = await connection.fetchval(
+                "SELECT id FROM symbols WHERE symbol = $1 AND active = TRUE",
+                symbol,
+            )
+            if symbol_id is None:
+                raise HTTPException(status_code=404, detail="Unsupported symbol")
+
+            strategy = await connection.fetchrow(
+                """
+                SELECT id, key, name
+                FROM strategies
+                WHERE key = $1 AND active = TRUE
+                """,
+                request.strategy_key,
+            )
+            if strategy is None:
+                raise HTTPException(status_code=404, detail="Unsupported strategy")
+
+            await connection.execute(
+                """
+                UPDATE strategy_instances
+                SET status = 'STOPPED', stopped_at = NOW(), updated_at = NOW()
+                WHERE user_id = 1 AND status = 'RUNNING'
+                """
+            )
+            await connection.execute(
+                """
+                UPDATE subscriptions
+                SET active = FALSE, updated_at = NOW()
+                WHERE user_id = 1
+                """
+            )
+            await connection.execute(
+                """
+                INSERT INTO subscriptions (user_id, symbol_id, active)
+                VALUES (1, $1, TRUE)
+                ON CONFLICT (user_id, symbol_id)
+                DO UPDATE SET active = TRUE, updated_at = NOW()
+                """,
+                symbol_id,
+            )
+            row = await connection.fetchrow(
+                """
+                INSERT INTO strategy_instances (
+                    user_id, strategy_id, symbol_id, timeframe,
+                    quantity, parameters, status
+                )
+                VALUES (1, $1, $2, $3, $4, $5::jsonb, 'RUNNING')
+                RETURNING id, started_at
+                """,
+                strategy["id"],
+                symbol_id,
+                request.timeframe,
+                request.quantity,
+                parameters,
+            )
+
+    return {
+        "id": row["id"],
+        "user_id": 1,
+        "symbol": symbol,
+        "strategy_key": strategy["key"],
+        "strategy_name": strategy["name"],
+        "timeframe": request.timeframe,
+        "quantity": request.quantity,
+        "parameters": parameters,
+        "status": "RUNNING",
+        "started_at": row["started_at"],
+        "stopped_at": None,
+    }
+
+
+@app.delete("/api/strategy-instances/{instance_id}")
+async def stop_strategy(instance_id: int) -> dict:
+    row = await app.state.pool.fetchrow(
+        """
+        UPDATE strategy_instances
+        SET status = 'STOPPED', stopped_at = NOW(), updated_at = NOW()
+        WHERE id = $1 AND user_id = 1 AND status = 'RUNNING'
+        RETURNING id, stopped_at
+        """,
+        instance_id,
+    )
+    if row is None:
+        raise HTTPException(status_code=404, detail="Running strategy not found")
+
+    await app.state.redis.delete(
+        f"strategy:indicator:{instance_id}",
+        f"strategy:state:{instance_id}",
+        f"strategy:cooldown:{instance_id}",
+    )
+    return {"id": row["id"], "status": "STOPPED", "stopped_at": row["stopped_at"]}
+
+
+@app.get("/api/strategy-instances/{instance_id}/indicators")
+async def latest_indicators(instance_id: int) -> dict:
+    raw = await app.state.redis.get(f"strategy:indicator:{instance_id}")
+    if raw is None:
+        return {
+            "strategy_instance_id": instance_id,
+            "ready": False,
+            "values": {},
+        }
+    return json.loads(raw)
+
+
+@app.get("/api/signals")
+async def list_signals(limit: int = 100) -> list[dict]:
+    safe_limit = min(max(limit, 1), 500)
+    rows = await app.state.pool.fetch(
+        """
+        SELECT
+            signal.id AS signal_id,
+            signal.user_id,
+            signal.strategy_instance_id,
+            symbol.symbol,
+            signal.strategy_name,
+            signal.side,
+            signal.reason,
+            signal.indicator_snapshot,
+            signal.candle_time,
+            signal.created_at
+        FROM signals signal
+        JOIN symbols symbol ON symbol.id = signal.symbol_id
+        WHERE signal.user_id = 1
+        ORDER BY signal.id DESC
+        LIMIT $1
+        """,
+        safe_limit,
+    )
+    return [dict(row) for row in rows]
+
+
 @app.get("/api/candles/{symbol}")
 async def candle_history(symbol: str, limit: int = 200) -> list[dict]:
     safe_limit = min(max(limit, 1), 1000)
@@ -243,9 +447,7 @@ async def candle_history(symbol: str, limit: int = 200) -> list[dict]:
         live_start = datetime.fromisoformat(
             live_candle["candle_start_time"].replace("Z", "+00:00")
         )
-        if not history or (
-            live_start != history[-1]["candle_start_time"]
-        ):
+        if not history or live_start != history[-1]["candle_start_time"]:
             history.append(live_candle)
     return history
 
