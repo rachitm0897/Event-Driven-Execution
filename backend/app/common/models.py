@@ -53,3 +53,19 @@ class SignalEvent(BaseModel):
     indicator_snapshot: dict[str, float]
     candle_time: datetime
     created_at: datetime
+
+
+class OrderEvent(BaseModel):
+    order_id: int
+    user_id: int
+    strategy_instance_id: int
+    signal_id: int
+    symbol: str
+    side: str
+    quantity: int
+    order_type: str = "MARKET"
+    status: str
+    ibkr_order_id: int | None = None
+    message: str
+    created_at: datetime
+    updated_at: datetime

@@ -97,6 +97,43 @@ CREATE TABLE signals (
     UNIQUE (strategy_instance_id, candle_time, side)
 );
 
+CREATE TABLE orders (
+    id BIGSERIAL PRIMARY KEY,
+    user_id BIGINT NOT NULL REFERENCES users(id),
+    strategy_instance_id BIGINT NOT NULL REFERENCES strategy_instances(id),
+    signal_id BIGINT NOT NULL UNIQUE REFERENCES signals(id),
+    symbol_id BIGINT NOT NULL REFERENCES symbols(id),
+    side TEXT NOT NULL CHECK (side IN ('BUY', 'SELL')),
+    quantity INTEGER NOT NULL CHECK (quantity > 0),
+    order_type TEXT NOT NULL DEFAULT 'MARKET'
+        CHECK (order_type = 'MARKET'),
+    status TEXT NOT NULL CHECK (
+        status IN (
+            'CREATED', 'SUBMITTED', 'FILLED', 'PARTIALLY_FILLED',
+            'CANCELLED', 'REJECTED', 'FAILED'
+        )
+    ),
+    broker_provider TEXT NOT NULL,
+    ibkr_order_id BIGINT,
+    message TEXT NOT NULL DEFAULT '',
+    filled_quantity INTEGER NOT NULL DEFAULT 0,
+    average_fill_price DOUBLE PRECISION,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX orders_created_at_idx ON orders (created_at DESC);
+
+CREATE TABLE fills (
+    id BIGSERIAL PRIMARY KEY,
+    order_id BIGINT NOT NULL REFERENCES orders(id),
+    external_fill_id TEXT NOT NULL,
+    quantity INTEGER NOT NULL CHECK (quantity > 0),
+    price DOUBLE PRECISION NOT NULL CHECK (price > 0),
+    filled_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (order_id, external_fill_id)
+);
+
 INSERT INTO users (name) VALUES ('Local User');
 
 INSERT INTO symbols (symbol, name) VALUES

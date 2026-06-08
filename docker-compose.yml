@@ -103,6 +103,24 @@ services:
       redpanda:
         condition: service_healthy
 
+  order-executor-service:
+    build: ./backend
+    command: python -m app.order_executor
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgresql://trading:trading@postgres:5432/trading
+      REDIS_URL: redis://redis:6379/0
+      KAFKA_BOOTSTRAP_SERVERS: redpanda:9092
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      redpanda:
+        condition: service_healthy
+
   frontend:
     build: ./frontend
     environment:

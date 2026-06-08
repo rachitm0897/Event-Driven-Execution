@@ -14,6 +14,7 @@ from app.common.database import create_pool
 from app.common.kafka import consume_candles, consume_topic
 from app.common.models import (
     CandleEvent,
+    OrderEvent,
     SignalEvent,
     StrategyInstanceRequest,
     SubscriptionRequest,
@@ -124,6 +125,10 @@ async def lifespan(app: FastAPI):
         SignalEvent.model_validate(payload)
         await hub.broadcast({"type": "signal", "data": payload})
 
+    async def handle_order(payload: dict) -> None:
+        OrderEvent.model_validate(payload)
+        await hub.broadcast({"type": "order", "data": payload})
+
     app.state.kafka_tasks = [
         asyncio.create_task(consume_candles(handle_candle, app.state.kafka_stop)),
         asyncio.create_task(
@@ -131,6 +136,14 @@ async def lifespan(app: FastAPI):
                 "strategy.signals",
                 "backend-api-strategy-signals",
                 handle_signal,
+                app.state.kafka_stop,
+            )
+        ),
+        asyncio.create_task(
+            consume_topic(
+                "order.events",
+                "backend-api-order-events",
+                handle_order,
                 app.state.kafka_stop,
             )
         ),
@@ -409,6 +422,43 @@ async def list_signals(limit: int = 100) -> list[dict]:
         JOIN symbols symbol ON symbol.id = signal.symbol_id
         WHERE signal.user_id = 1
         ORDER BY signal.id DESC
+        LIMIT $1
+        """,
+        safe_limit,
+    )
+    return [dict(row) for row in rows]
+
+
+@app.get("/api/orders")
+async def list_orders(limit: int = 100) -> list[dict]:
+    safe_limit = min(max(limit, 1), 500)
+    rows = await app.state.pool.fetch(
+        """
+        SELECT
+            orders.id AS order_id,
+            orders.user_id,
+            orders.strategy_instance_id,
+            orders.signal_id,
+            symbol.symbol,
+            strategy.name AS strategy_name,
+            orders.side,
+            orders.quantity,
+            orders.order_type,
+            orders.status,
+            orders.broker_provider,
+            orders.ibkr_order_id,
+            orders.message,
+            orders.filled_quantity,
+            orders.average_fill_price AS fill_price,
+            orders.created_at,
+            orders.updated_at
+        FROM orders
+        JOIN symbols symbol ON symbol.id = orders.symbol_id
+        JOIN strategy_instances instance
+          ON instance.id = orders.strategy_instance_id
+        JOIN strategies strategy ON strategy.id = instance.strategy_id
+        WHERE orders.user_id = 1
+        ORDER BY orders.id DESC
         LIMIT $1
         """,
         safe_limit,

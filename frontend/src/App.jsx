@@ -111,6 +111,70 @@ function SignalLog({ signals }) {
   );
 }
 
+function OrderTable({ orders }) {
+  return (
+    <section className="panel order-panel">
+      <div className="panel-heading">
+        <div>
+          <p className="panel-kicker">Paper Execution</p>
+          <h2>Orders</h2>
+        </div>
+        <span>{orders.length} orders</span>
+      </div>
+      <div className="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>Status</th>
+              <th>Symbol</th>
+              <th>Strategy</th>
+              <th>Side</th>
+              <th>Quantity</th>
+              <th>Type</th>
+              <th>Fill Price</th>
+              <th>Message</th>
+            </tr>
+          </thead>
+          <tbody>
+            {orders.length === 0 ? (
+              <tr>
+                <td className="empty-cell" colSpan="8">
+                  Strategy orders will appear here.
+                </td>
+              </tr>
+            ) : (
+              orders.map((order) => (
+                <tr key={order.order_id}>
+                  <td>
+                    <span className={`order-status ${order.status.toLowerCase()}`}>
+                      {order.status.replaceAll("_", " ")}
+                    </span>
+                  </td>
+                  <td>{order.symbol}</td>
+                  <td>{order.strategy_name}</td>
+                  <td>
+                    <span className={`side ${order.side.toLowerCase()}`}>
+                      {order.side}
+                    </span>
+                  </td>
+                  <td>{order.quantity}</td>
+                  <td>{order.order_type}</td>
+                  <td>
+                    {order.fill_price == null
+                      ? "--"
+                      : Number(order.fill_price).toFixed(4)}
+                  </td>
+                  <td className="order-message">{order.message}</td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
 export default function App() {
   const [symbols, setSymbols] = useState([]);
   const [strategies, setStrategies] = useState([]);
@@ -122,6 +186,7 @@ export default function App() {
   const [runningInstance, setRunningInstance] = useState(null);
   const [indicators, setIndicators] = useState(null);
   const [signals, setSignals] = useState([]);
+  const [orders, setOrders] = useState([]);
   const [candles, setCandles] = useState([]);
   const [latest, setLatest] = useState(null);
   const [connectionStatus, setConnectionStatus] = useState("connecting");
@@ -139,11 +204,15 @@ export default function App() {
       fetch(`${API_URL}/api/signals?limit=100`).then((response) =>
         response.json(),
       ),
+      fetch(`${API_URL}/api/orders?limit=100`).then((response) =>
+        response.json(),
+      ),
     ])
-      .then(([symbolData, strategyData, instanceData, signalData]) => {
+      .then(([symbolData, strategyData, instanceData, signalData, orderData]) => {
         setSymbols(symbolData);
         setStrategies(strategyData);
         setSignals(signalData);
+        setOrders(orderData);
         const active = instanceData.find((item) => item.status === "RUNNING");
         if (active) {
           setRunningInstance(active);
@@ -213,6 +282,11 @@ export default function App() {
     };
   }, [runningInstance]);
 
+  async function refreshOrders() {
+    const response = await fetch(`${API_URL}/api/orders?limit=100`);
+    if (response.ok) setOrders(await response.json());
+  }
+
   useEffect(() => {
     let socket;
     let reconnectTimer;
@@ -243,6 +317,7 @@ export default function App() {
             return [message.data, ...current].slice(0, 100);
           });
         }
+        if (message.type === "order") refreshOrders();
       };
       socket.onerror = () => socket.close();
       socket.onclose = () => {
@@ -314,8 +389,8 @@ export default function App() {
     <main>
       <header>
         <div>
-          <p className="eyebrow">Phase 2</p>
-          <h1>Live Strategy Signals</h1>
+          <p className="eyebrow">Phase 3</p>
+          <h1>Paper Strategy Execution</h1>
         </div>
         <div className={`status ${connectionStatus}`}>
           <span />
@@ -432,8 +507,8 @@ export default function App() {
                 : "Start Strategy"}
           </button>
           <p className="form-note">
-            Signals are recorded only on indicator crossings. No orders are
-            placed.
+            Indicator crossings create market orders through the configured
+            mock or IBKR paper broker.
           </p>
         </section>
 
@@ -456,6 +531,7 @@ export default function App() {
         <CandlestickChart candles={candles} />
       </section>
 
+      <OrderTable orders={orders} />
       <SignalLog signals={signals} />
     </main>
   );

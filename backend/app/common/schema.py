@@ -1,7 +1,7 @@
 import asyncpg
 
 
-PHASE_TWO_SCHEMA = """
+APP_SCHEMA = """
 CREATE TABLE IF NOT EXISTS strategies (
     id BIGSERIAL PRIMARY KEY,
     key TEXT NOT NULL UNIQUE,
@@ -62,11 +62,51 @@ ON CONFLICT (key) DO UPDATE SET
     description = EXCLUDED.description,
     default_parameters = EXCLUDED.default_parameters,
     active = TRUE;
+
+CREATE TABLE IF NOT EXISTS orders (
+    id BIGSERIAL PRIMARY KEY,
+    user_id BIGINT NOT NULL REFERENCES users(id),
+    strategy_instance_id BIGINT NOT NULL REFERENCES strategy_instances(id),
+    signal_id BIGINT NOT NULL UNIQUE REFERENCES signals(id),
+    symbol_id BIGINT NOT NULL REFERENCES symbols(id),
+    side TEXT NOT NULL CHECK (side IN ('BUY', 'SELL')),
+    quantity INTEGER NOT NULL CHECK (quantity > 0),
+    order_type TEXT NOT NULL DEFAULT 'MARKET'
+        CHECK (order_type = 'MARKET'),
+    status TEXT NOT NULL CHECK (
+        status IN (
+            'CREATED', 'SUBMITTED', 'FILLED', 'PARTIALLY_FILLED',
+            'CANCELLED', 'REJECTED', 'FAILED'
+        )
+    ),
+    broker_provider TEXT NOT NULL,
+    ibkr_order_id BIGINT,
+    message TEXT NOT NULL DEFAULT '',
+    filled_quantity INTEGER NOT NULL DEFAULT 0,
+    average_fill_price DOUBLE PRECISION,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS orders_created_at_idx ON orders (created_at DESC);
+
+CREATE TABLE IF NOT EXISTS fills (
+    id BIGSERIAL PRIMARY KEY,
+    order_id BIGINT NOT NULL REFERENCES orders(id),
+    external_fill_id TEXT NOT NULL,
+    quantity INTEGER NOT NULL CHECK (quantity > 0),
+    price DOUBLE PRECISION NOT NULL CHECK (price > 0),
+    filled_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (order_id, external_fill_id)
+);
 """
 
 
-async def ensure_phase_two_schema(pool: asyncpg.Pool) -> None:
+async def ensure_schema(pool: asyncpg.Pool) -> None:
     async with pool.acquire() as connection:
         async with connection.transaction():
             await connection.execute("SELECT pg_advisory_xact_lock(20260608)")
-            await connection.execute(PHASE_TWO_SCHEMA)
+            await connection.execute(APP_SCHEMA)
+
+
+ensure_phase_two_schema = ensure_schema
