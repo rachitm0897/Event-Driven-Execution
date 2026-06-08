@@ -1,0 +1,8 @@
+aiokafka==0.12.0
+asyncpg==0.30.0
+fastapi==0.115.8
+ib-insync==0.9.86
+pydantic==2.10.6
+redis==5.2.1
+uvicorn[standard]==0.34.0
+

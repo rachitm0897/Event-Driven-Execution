@@ -1,0 +1,202 @@
+:root {
+  color: #e5e7eb;
+  background: #090e18;
+  font-family:
+    Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
+    sans-serif;
+  font-synthesis: none;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  min-height: 100vh;
+}
+
+main {
+  width: min(1400px, calc(100% - 40px));
+  margin: 0 auto;
+  padding: 32px 0 48px;
+}
+
+header,
+.toolbar,
+.chart-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+}
+
+h1 {
+  margin: 2px 0 0;
+  font-size: 30px;
+}
+
+.eyebrow {
+  margin: 0;
+  color: #38bdf8;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #94a3b8;
+  font-size: 14px;
+}
+
+.status span {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #f59e0b;
+}
+
+.status.connected span {
+  background: #22c55e;
+}
+
+.status.disconnected span {
+  background: #ef4444;
+}
+
+.toolbar {
+  margin: 28px 0 18px;
+  padding: 18px;
+  border: 1px solid #1f2937;
+  border-radius: 12px;
+  background: #111827;
+}
+
+label {
+  display: grid;
+  gap: 7px;
+  color: #94a3b8;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+select {
+  min-width: 280px;
+  padding: 10px 12px;
+  border: 1px solid #334155;
+  border-radius: 8px;
+  color: #f8fafc;
+  background: #0f172a;
+  font: inherit;
+  font-size: 14px;
+  text-transform: none;
+}
+
+.prices {
+  display: flex;
+  gap: 12px;
+}
+
+.price-card {
+  min-width: 110px;
+  padding: 10px 14px;
+  border: 1px solid #253044;
+  border-radius: 8px;
+  background: #0f172a;
+}
+
+.price-card span {
+  display: block;
+  margin-bottom: 3px;
+  color: #64748b;
+  font-size: 11px;
+  text-transform: uppercase;
+}
+
+.price-card strong {
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-panel {
+  overflow: hidden;
+  border: 1px solid #1f2937;
+  border-radius: 12px;
+  background: #111827;
+}
+
+.chart-heading {
+  padding: 16px 20px;
+  border-bottom: 1px solid #1f2937;
+}
+
+.chart-heading div {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.chart-heading strong {
+  font-size: 18px;
+}
+
+.chart-heading div span,
+.chart-heading > span {
+  color: #64748b;
+  font-size: 12px;
+}
+
+.chart-heading > span.forming {
+  color: #38bdf8;
+}
+
+.chart-heading > span.final {
+  color: #22c55e;
+}
+
+.chart {
+  width: 100%;
+  min-height: 520px;
+}
+
+.error {
+  margin-bottom: 18px;
+  padding: 12px 16px;
+  border: 1px solid #7f1d1d;
+  border-radius: 8px;
+  color: #fecaca;
+  background: #450a0a;
+}
+
+@media (max-width: 760px) {
+  main {
+    width: min(100% - 24px, 1400px);
+    padding-top: 20px;
+  }
+
+  header,
+  .toolbar {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  select {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .prices {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+  }
+
+  .price-card {
+    min-width: 0;
+  }
+}
